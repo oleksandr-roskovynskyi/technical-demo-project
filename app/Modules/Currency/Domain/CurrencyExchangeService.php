@@ -1,33 +1,45 @@
 <?php
 
+declare(strict_types=1);
+
 namespace Modules\Currency\Domain;
 
-use Modules\Currency\Infrastructure\NbuApiCurrencyRepository;
+use Modules\Currency\Domain\Contracts\ClockInterface;
+use Modules\Currency\Domain\Contracts\CurrencyRateCache;
+use Modules\Currency\Domain\Contracts\ExchangeRateProviderInterface;
 
-class CurrencyExchangeService
+final class CurrencyExchangeService
 {
-    private const string USD_CODE = 'USD';
-
     public function __construct(
-        private readonly NbuApiCurrencyRepository $repository,
+        private readonly ExchangeRateProviderInterface $provider,
+        private readonly CurrencyRateCache $cache,
+        private readonly CurrencyExchangeConfig $config,
+        private readonly ClockInterface $clock,
     ) {}
 
-    /**
-     * @return CurrencyRate[]
-     */
-    public function getRates(): array
+    public function findRateByCode(string $currencyCode): CurrencyRate
     {
-        return $this->repository->getAll();
+        $currency = Currency::fromCode($currencyCode);
+        $date = $this->clock->today()->format('Y-m-d');
+        $cacheKey = sprintf('currency:rate:%s:%s', $currency->value, $date);
+
+        $cached = $this->cache->remember(
+            $cacheKey,
+            $this->config->cacheTtl,
+            fn () => [$this->findRateInProvider($this->provider, $currency)],
+        );
+
+        return $cached[0];
     }
 
-    public function findUsdRate(): CurrencyRate
+    private function findRateInProvider(ExchangeRateProviderInterface $provider, Currency $currency): CurrencyRate
     {
-        foreach ($this->repository->getAll() as $currency) {
-            if ($currency->currencyCode === self::USD_CODE) {
-                return $currency;
+        foreach ($provider->getAllRates() as $rate) {
+            if ($rate->currencyCode === $currency->code()) {
+                return $rate;
             }
         }
 
-        throw new \RuntimeException('USD rate not found in exchange rates');
+        throw CurrencyRateNotFoundException::forCurrency($currency->code());
     }
 }

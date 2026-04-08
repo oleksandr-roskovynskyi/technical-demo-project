@@ -1,8 +1,12 @@
 <?php
 
+declare(strict_types=1);
+
 namespace App\Providers;
 
 use Illuminate\Support\ServiceProvider;
+use Modules\Catalog\Providers\CatalogServiceProvider;
+use Modules\Currency\Providers\CurrencyServiceProvider;
 
 class AppServiceProvider extends ServiceProvider
 {
@@ -11,7 +15,8 @@ class AppServiceProvider extends ServiceProvider
      */
     public function register(): void
     {
-        $this->app->register(\Modules\Currency\Providers\CurrencyServiceProvider::class);
+        $this->app->register(CurrencyServiceProvider::class);
+        $this->app->register(CatalogServiceProvider::class);
     }
 
     /**
