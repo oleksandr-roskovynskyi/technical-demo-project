@@ -1,5 +1,7 @@
 <?php
 
+declare(strict_types=1);
+
 namespace Modules\Currency\Application\Http\Controllers;
 
 use App\Http\Controllers\Controller;
@@ -13,9 +15,10 @@ class ExchangeRateController extends Controller
         private readonly CurrencyExchangeFacade $currencyExchange,
     ) {}
 
-    public function __invoke(ExchangeRateRequest $request): JsonResponse
+    public function show(ExchangeRateRequest $request): JsonResponse
     {
-        $rate = $this->currencyExchange->getUsdRate();
+        $currencyCode = strtoupper((string) $request->route('currency'));
+        $rate = $this->currencyExchange->getRate($currencyCode);
 
         return response()->json([
             'data' => [

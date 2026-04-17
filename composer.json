@@ -50,6 +50,7 @@
         ],
         "test": [
             "@php artisan config:clear --ansi",
+            "@php artisan migrate:refresh --env=testing",
             "@php artisan test"
         ],
         "post-autoload-dump": [

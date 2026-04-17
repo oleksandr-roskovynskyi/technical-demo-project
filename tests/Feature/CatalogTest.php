@@ -1,12 +1,24 @@
 <?php
 
+declare(strict_types=1);
+
 namespace Tests\Feature;
 
+use Illuminate\Support\Facades\Bus;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Http;
+use Modules\Catalog\Application\Jobs\TrackCatalogCurrencyUsageJob;
 use Tests\TestCase;
 
 class CatalogTest extends TestCase
 {
+    protected function setUp(): void
+    {
+        parent::setUp();
+        Cache::flush();
+        Bus::fake();
+    }
+
     private function fakeApis(float $usdRate = 43.0996): void
     {
         Http::fake([
@@ -77,8 +89,20 @@ class CatalogTest extends TestCase
         $response = $this->getJson('/api/catalog/uah');
 
         $data = $response->json('data');
-        $this->assertEquals(199 * 40.0, $data[0]['price']);
-        $this->assertEquals(299 * 40.0, $data[1]['price']);
+
+        $this->assertEquals(199.99 * 40.0, $data[0]['price']);
+        $this->assertEquals(299.99 * 40.0, $data[1]['price']);
+    }
+
+    public function test_catalog_eur_returns_converted_price(): void
+    {
+        $this->fakeApis(usdRate: 40.0);
+
+        $response = $this->getJson('/api/catalog/eur');
+
+        $data = $response->json('data');
+        $this->assertEquals(round((199.99 * 40.0) / 50.8661, 2), $data[0]['price']);
+        $this->assertEquals(round((299.99 * 40.0) / 50.8661, 2), $data[1]['price']);
     }
 
     public function test_catalog_endpoint_does_not_require_authentication(): void
@@ -91,11 +115,13 @@ class CatalogTest extends TestCase
             ->assertJsonStructure(['data']);
     }
 
-    public function test_catalog_eur_returns_not_found(): void
+    public function test_catalog_tracks_currency_usage_job(): void
     {
-        $response = $this->getJson('/api/catalog/EUR');
+        $this->fakeApis();
 
-        $response->assertStatus(404);
+        $this->getJson('/api/catalog/eur')->assertStatus(200);
+
+        Bus::assertDispatched(TrackCatalogCurrencyUsageJob::class);
     }
 
     public function test_catalog_rejects_unsupported_currency(): void
@@ -105,10 +131,58 @@ class CatalogTest extends TestCase
         $response->assertStatus(404);
     }
 
+    public function test_catalog_uses_fallback_rate_provider_when_main_fails(): void
+    {
+        Http::fake([
+            'dummyjson.com/*' => Http::response([
+                'products' => [
+                    ['id' => 1, 'title' => 'iPhone 5s', 'price' => 200, 'rating' => 2.83, 'thumbnail' => 'https://cdn.dummyjson.com/1'],
+                ],
+            ]),
+            'bank.gov.ua/*' => Http::response(status: 500),
+            'open.er-api.com/*' => Http::response([
+                'rates' => [
+                    'USD' => 0.025,
+                    'EUR' => 0.02,
+                ],
+                'time_last_update_utc' => 'Tue, 02 Mar 2026 00:00:01 +0000',
+            ]),
+        ]);
+
+        $response = $this->getJson('/api/catalog/eur');
+
+        $response->assertStatus(200);
+        Http::assertSent(fn ($request) => str_contains($request->url(), 'open.er-api.com'));
+    }
+
     public function test_catalog_endpoint_rejects_non_get_methods(): void
     {
         $this->postJson('/api/catalog/usd')->assertStatus(405);
         $this->putJson('/api/catalog/usd')->assertStatus(405);
         $this->deleteJson('/api/catalog/usd')->assertStatus(405);
+    }
+
+    public function test_catalog_uses_fallback_rate_provider_when_main_times_out(): void
+    {
+        Http::fake([
+            'dummyjson.com/*' => Http::response([
+                'products' => [
+                    ['id' => 1, 'title' => 'iPhone 5s', 'price' => 200, 'rating' => 2.83, 'thumbnail' => 'https://cdn.dummyjson.com/1'],
+                ],
+            ]),
+            'bank.gov.ua/*' => Http::failedConnection(),
+            'open.er-api.com/*' => Http::response([
+                'rates' => [
+                    'USD' => 0.025,
+                    'EUR' => 0.02,
+                ],
+                'time_last_update_utc' => 'Tue, 02 Mar 2026 00:00:01 +0000',
+            ]),
+        ]);
+
+        $response = $this->getJson('/api/catalog/eur');
+
+        $response->assertStatus(200);
+        Http::assertSent(fn ($request) => str_contains($request->url(), 'open.er-api.com'));
     }
 }
